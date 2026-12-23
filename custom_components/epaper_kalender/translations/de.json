@@ -1,0 +1,14 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "E-Paper-Kalender",
+        "description": "Fügt die Aktion „Kalender als Bild speichern“ hinzu. Einstellungen gibt es keine."
+      }
+    },
+    "abort": {
+      "already_configured": "Bereits eingerichtet",
+      "single_instance_allowed": "Bereits eingerichtet"
+    }
+  }
+}
