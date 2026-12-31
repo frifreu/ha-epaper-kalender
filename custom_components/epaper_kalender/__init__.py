@@ -15,8 +15,8 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
-from . import epaper
-from .const import DEFAULT_PATH, DOMAIN, SERVICE_RENDER_IMAGE
+from . import epaper, werte
+from .const import DEFAULT_PATH, DEFAULT_VALUES_PATH, DOMAIN, SERVICE_RENDER_IMAGE, SERVICE_RENDER_VALUES
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -34,6 +34,78 @@ RENDER_SCHEMA = vol.Schema({
     vol.Optional("font_scale", default=1.0): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=3)),
     vol.Optional("rotate", default=0): vol.All(vol.Coerce(int), vol.In([0, 90, 180, 270])),
 })
+
+
+def _item(value):
+    """Ein Wert: entweder nur die entity_id oder ein Eintrag mit Einstellungen."""
+    if isinstance(value, str):
+        value = {"entity": value}
+    return ITEM_SCHEMA(value)
+
+
+ITEM_SCHEMA = vol.Schema({
+    vol.Required("entity"): cv.entity_id,
+    vol.Optional("name"): cv.string,
+    vol.Optional("attribute"): cv.string,
+    vol.Optional("unit"): vol.Any(cv.string, None),
+    vol.Optional("decimals"): vol.All(vol.Coerce(int), vol.Range(min=0, max=4)),
+    vol.Optional("invert", default=False): cv.boolean,
+    vol.Optional("bar"): cv.boolean,
+})
+
+SECTION_SCHEMA = vol.Schema({
+    vol.Optional("title", default=""): cv.string,
+    vol.Required("items"): vol.All(cv.ensure_list, [_item]),
+})
+
+VALUES_SCHEMA = vol.All(
+    vol.Schema({
+        vol.Optional("title", default="Werte"): cv.string,
+        vol.Optional("sections"): vol.All(cv.ensure_list, [SECTION_SCHEMA]),
+        vol.Optional(ATTR_ENTITY_ID): cv.entity_ids,
+        vol.Optional("path", default=DEFAULT_VALUES_PATH): cv.string,
+        vol.Optional("width", default=272): vol.All(vol.Coerce(int), vol.Range(min=100, max=2000)),
+        vol.Optional("height", default=792): vol.All(vol.Coerce(int), vol.Range(min=100, max=2000)),
+        vol.Optional("font_scale", default=1.0): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=3)),
+        vol.Optional("rotate", default=0): vol.All(vol.Coerce(int), vol.In([0, 90, 180, 270])),
+    }),
+    cv.has_at_least_one_key("sections", ATTR_ENTITY_ID),
+)
+
+
+def _save(img, path: str, rotate: int) -> None:
+    if rotate:
+        img = img.rotate(-rotate, expand=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp"
+    img.save(tmp, format="PNG")
+    os.replace(tmp, path)  # nie ein halb geschriebenes Bild ausliefern
+
+
+def _value_row(hass: HomeAssistant, item: dict) -> werte.Wert:
+    """Zustand eines Sensors als Zeile für die Werte-Seite."""
+    state = hass.states.get(item["entity"])
+    name = item.get("name") or (state.attributes.get("friendly_name") if state else None) or item["entity"]
+    if state is None:
+        return werte.Wert(name, "–")
+    raw = state.attributes.get(item["attribute"]) if "attribute" in item else state.state
+    unit = item["unit"] if "unit" in item else (
+        "" if "attribute" in item else state.attributes.get("unit_of_measurement", "")
+    )
+    unit = unit or ""
+    if raw is None or str(raw) in ("unavailable", "unknown", ""):
+        return werte.Wert(name, "–", unit)
+    try:
+        number = float(raw)
+    except (TypeError, ValueError):
+        return werte.Wert(name, str(raw))
+    if item["invert"]:
+        number = -number
+    text, shown_unit = werte.format_number(number, unit, item.get("decimals"))
+    level = None
+    if item.get("bar", unit == "%"):
+        level = number / 100 if unit == "%" else None
+    return werte.Wert(name, text, shown_unit, level)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -82,16 +154,33 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 updated=now, width=call.data["width"], height=call.data["height"],
                 scale=call.data["font_scale"], upcoming=upcoming,
             )
-            if call.data["rotate"]:
-                img = img.rotate(-call.data["rotate"], expand=True)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp = f"{path}.tmp"
-            img.save(tmp, format="PNG")
-            os.replace(tmp, path)  # nie ein halb geschriebenes Bild ausliefern
+            _save(img, path, call.data["rotate"])
 
         await hass.async_add_executor_job(_render_and_save)
 
     hass.services.async_register(DOMAIN, SERVICE_RENDER_IMAGE, render_image, RENDER_SCHEMA)
+
+    async def render_values(call: ServiceCall) -> None:
+        """Seite mit frei gewählten Werten als PNG speichern."""
+        path = call.data["path"]
+        if not hass.config.is_allowed_path(path):
+            raise ServiceValidationError(f"Pfad {path} ist nicht freigegeben (allowlist_external_dirs)")
+        sections_cfg = list(call.data.get("sections", []))
+        if call.data.get(ATTR_ENTITY_ID):
+            sections_cfg.insert(0, {"title": "", "items": [_item(e) for e in call.data[ATTR_ENTITY_ID]]})
+        sections = [(sec["title"], [_value_row(hass, it) for it in sec["items"]]) for sec in sections_cfg]
+        now = dt_util.now()
+
+        def _render() -> None:
+            img = werte.render_values(
+                call.data["title"], sections, updated=now,
+                width=call.data["width"], height=call.data["height"], scale=call.data["font_scale"],
+            )
+            _save(img, path, call.data["rotate"])
+
+        await hass.async_add_executor_job(_render)
+
+    hass.services.async_register(DOMAIN, SERVICE_RENDER_VALUES, render_values, VALUES_SCHEMA)
     return True
 
 

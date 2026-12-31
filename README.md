@@ -6,7 +6,7 @@ Zeichnet die Termine aus deinen Home-Assistant-Kalendern als Schwarz-Weiß-Bild 
 Ein E-Paper-Display holt sich das Bild regelmäßig ab und zeigt es an. Fertige Vorlagen gibt es für das
 **Elecrow CrowPanel ESP32 5,79"** (272 × 792 Pixel) mit ESPHome. Alles läuft lokal, ohne Cloud.
 
-<img src="images/beispiel.png" width="200" alt="Beispielbild">
+<img src="images/beispiel.png" width="200" alt="Kalenderseite"> <img src="images/werte.png" width="200" alt="Werte-Seite">
 
 ## Funktionen
 
@@ -15,6 +15,7 @@ Ein E-Paper-Display holt sich das Bild regelmäßig ab und zeigt es an. Fertige 
 - **Demnächst:** füllt den restlichen Platz mit den nächsten Terminen, jeweils mit Datum
 - **Geburtstage** (Titel beginnt mit „★“) fett in einer Zeile
 - Kopf mit Wochentag, Datum und Uhrzeit der letzten Aktualisierung
+- **Werte-Seite:** frei gewählte Sensoren (z. B. PV, Akku, Netz) groß und gut lesbar, Prozentwerte mit Balken
 - Größe, Schriftgröße und Drehung frei einstellbar, also auch für andere Displays geeignet
 
 ## 1. Installation
@@ -73,15 +74,45 @@ Das Bild liegt danach unter `http://<home-assistant>:8123/local/<ordner>/kalende
 | `show_location` | true | Ort unter dem Termin anzeigen |
 | `day_offset` | 0 | 0 = heute, 1 = morgen … |
 
+### Die Aktion `epaper_kalender.render_values` (Werte-Seite)
+
+Zeichnet ausgewählte Sensoren als zweite Seite: oben der Name, darunter groß der Wert mit Einheit.
+Watt ab 1000 werden als kW angezeigt, Prozentwerte bekommen einen Füllstandsbalken, nicht verfügbare
+Werte erscheinen als „–“.
+
+| Feld | Standard | Bedeutung |
+|---|---|---|
+| `title` | Werte | Überschrift der Seite |
+| `sections` | – | Abschnitte mit `title` und `items` (siehe unten) |
+| `entity_id` | – | einfache Liste von Sensoren ohne Abschnitte |
+| `path` | `/config/www/epaper_kalender/werte.png` | Zieldatei |
+| `width`, `height`, `font_scale`, `rotate` | wie oben | |
+
+Ein Eintrag in `items` ist entweder nur die entity_id oder hat diese Felder:
+
+| Feld | Bedeutung |
+|---|---|
+| `entity` | Sensor (Pflicht) |
+| `name` | Anzeigename, sonst der Name aus Home Assistant |
+| `unit` | Einheit, falls der Sensor keine hat oder eine andere angezeigt werden soll |
+| `decimals` | Nachkommastellen (sonst automatisch) |
+| `invert` | Vorzeichen umdrehen, z. B. wenn Einspeisung positiv geliefert wird |
+| `attribute` | statt des Zustands ein Attribut anzeigen |
+| `bar` | `false` blendet den Balken bei Prozentwerten aus |
+
+Ein Beispiel steht in `examples/epaper_kalender.yaml`.
+
 ## 4. Display (ESPHome)
 
-Zwei Vorlagen für das CrowPanel 5,79", je nach Treiber. Beide laden das Bild, zeigen es an und laden es
-auf Druck des Drehgebers sofort neu:
+Zwei Vorlagen für das CrowPanel 5,79", je nach Treiber:
 
 - `examples/crowpanel_579_espboards.yaml` mit dem Treiber von
-  [ESPboards](https://github.com/ESPboards/esphome-lvgl-crowpanel-epaper-5.79-4.2) (empfohlen)
+  [ESPboards](https://github.com/ESPboards/esphome-lvgl-crowpanel-epaper-5.79-4.2) (empfohlen):
+  Kalender und Werte-Seite. Drehrad links oder rechts wechselt die Seite, Drücken lädt beide Bilder neu,
+  außerdem wechselt die Seite automatisch (`seitenwechsel`, Standard 15 Minuten). Home Assistant kann mit
+  `esphome.<name>_seite_zeigen` (0 = Kalender, 1 = Werte) eine Seite gezielt anzeigen.
 - `examples/crowpanel_579.yaml` mit dem Community-Treiber
-  [samperk1/esphome-crowpanel-579](https://github.com/samperk1/esphome-crowpanel-579)
+  [samperk1/esphome-crowpanel-579](https://github.com/samperk1/esphome-crowpanel-579): nur der Kalender
 
 Die Vorlagen gehören ins **ESPHome-Dashboard**, nicht nach `/config/packages`. Nach dem ersten Flashen das
 Panel unter *Einstellungen → Geräte & Dienste* als ESPHome-Gerät hinzufügen, damit Home Assistant die

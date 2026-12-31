@@ -3,8 +3,10 @@
 #  Variante B mit dem Treiber von ESPboards
 #  (github.com/ESPboards/esphome-lvgl-crowpanel-epaper-5.79-4.2, ESP-IDF)
 #
-#  Zeigt das Bild, das Home Assistant mit epaper_kalender.render_image erzeugt.
-#  Anpassen: URL des Bildes (gleicher Ordner wie in epaper_kalender.yaml)
+#  Zwei Seiten: Kalender (epaper_kalender.render_image) und Werte
+#  (epaper_kalender.render_values). Drehrad links/rechts wechselt die Seite,
+#  Drücken lädt neu; zusätzlich wechselt die Seite automatisch.
+#  Anpassen: URLs der Bilder (gleicher Ordner wie in epaper_kalender.yaml)
 #  Variante A (anderer Treiber): crowpanel_579.yaml
 # ──────────────────────────────────────────────────────────────
 
@@ -12,6 +14,8 @@ substitutions:
   name: crowpanel-579
   friendly_name: "Kalender E-Paper"
   bild_url: "http://homeassistant.local:8123/local/epaper-7f3k9q/kalender.png"
+  werte_url: "http://homeassistant.local:8123/local/epaper-7f3k9q/werte.png"
+  seitenwechsel: 15min                # automatischer Wechsel; zum Abschalten den interval-Block löschen
 
 esphome:
   name: ${name}
@@ -37,16 +41,44 @@ api:
     - action: kalender_laden
       then:
         - component.update: kalender
+    - action: werte_laden
+      then:
+        - component.update: werte
+    # Seite gezielt anzeigen: 0 = Kalender, 1 = Werte
+    - action: seite_zeigen
+      variables:
+        seite: int
+      then:
+        - lambda: 'id(aktuelle_seite) = seite % 2;'
+        - component.update: anzeige
 
 ota:
-  - platform: esphome
-    password: !secret ota_password
+  - platform: esphome                 # verschlüsselt über den API-Schlüssel
+
+# Welche Seite gerade zu sehen ist: 0 = Kalender, 1 = Werte
+globals:
+  - id: aktuelle_seite
+    type: int
+    restore_value: false
+    initial_value: "0"
+
+script:
+  - id: seite_wechseln
+    then:
+      - lambda: 'id(aktuelle_seite) = 1 - id(aktuelle_seite);'
+      - component.update: anzeige
+
+interval:
+  - interval: ${seitenwechsel}
+    then:
+      - script.execute: seite_wechseln
 
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   on_connect:
     - component.update: kalender      # nach dem Start gleich laden
+    - component.update: werte
 
 http_request:
   verify_ssl: false
@@ -70,9 +102,26 @@ online_image:
     type: BINARY
     update_interval: 30min            # Rückfall, falls Home Assistant nicht anstößt
     on_download_finished:
-      - component.update: anzeige
+      - if:
+          condition:
+            lambda: 'return id(aktuelle_seite) == 0;'
+          then:
+            - component.update: anzeige
     on_error:
       - logger.log: "Kalenderbild konnte nicht geladen werden"
+  - id: werte
+    url: ${werte_url}
+    format: PNG
+    type: BINARY
+    update_interval: 30min
+    on_download_finished:
+      - if:
+          condition:
+            lambda: 'return id(aktuelle_seite) == 1;'
+          then:
+            - component.update: anzeige
+    on_error:
+      - logger.log: "Werte-Bild konnte nicht geladen werden"
 
 display:
   - platform: crowpanel_epaper
@@ -93,10 +142,35 @@ display:
       // Bild 792x272 (in HA mit rotate: 90 erzeugt). Erscheint es invertiert,
       // die beiden Farben in it.image() tauschen.
       it.fill(COLOR_OFF);
-      it.image(0, 0, id(kalender), COLOR_OFF, COLOR_ON);
+      if (id(aktuelle_seite) == 1) {
+        it.image(0, 0, id(werte), COLOR_OFF, COLOR_ON);
+      } else {
+        it.image(0, 0, id(kalender), COLOR_OFF, COLOR_ON);
+      }
 
-# Drehgeber drücken: Kalender sofort neu laden (mit voller Aktualisierung)
+# Drehrad (Pins laut Elecrow): links/rechts drehen wechselt die Seite,
+# drücken lädt beide Bilder neu (mit voller Aktualisierung)
 binary_sensor:
+  - platform: gpio
+    id: drehrad_hoch
+    pin:
+      number: 6
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+    on_press:
+      - script.execute: seite_wechseln
+  - platform: gpio
+    id: drehrad_runter
+    pin:
+      number: 4
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+    on_press:
+      - script.execute: seite_wechseln
   - platform: gpio
     id: drehgeber_druck
     pin:
@@ -106,3 +180,4 @@ binary_sensor:
     on_press:
       - lambda: 'id(anzeige).force_full_update();'
       - component.update: kalender
+      - component.update: werte

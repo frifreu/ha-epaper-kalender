@@ -93,3 +93,70 @@ render_image:
           min: -7
           max: 30
           mode: box
+render_values:
+  name: Werte als Bild speichern
+  description: Zeichnet ausgewählte Sensoren (Name und großer Wert) als PNG für ein
+    E-Paper-Display.
+  fields:
+    title:
+      name: Überschrift
+      example: Energie
+      default: Werte
+      selector:
+        text: {}
+    entity_id:
+      name: Sensoren (einfach)
+      description: Sensoren ohne Abschnitte. Für Namen, Einheiten und Abschnitte das
+        Feld „Abschnitte“ nutzen.
+      selector:
+        entity:
+          multiple: true
+    sections:
+      name: Abschnitte
+      description: Liste von Abschnitten mit title und items. Ein Eintrag in items
+        ist eine entity_id oder hat entity, name, unit, decimals, invert, attribute,
+        bar.
+      example: "- title: PV\n  items:\n    - entity: sensor.pv_leistung\n      name:\
+        \ PV-Leistung"
+      selector:
+        object: {}
+    path:
+      name: Datei
+      default: /config/www/epaper_kalender/werte.png
+      selector:
+        text: {}
+    width:
+      name: Breite
+      default: 272
+      selector:
+        number:
+          min: 100
+          max: 2000
+          mode: box
+    height:
+      name: Höhe
+      default: 792
+      selector:
+        number:
+          min: 100
+          max: 2000
+          mode: box
+    font_scale:
+      name: Schriftgröße
+      default: 1.0
+      selector:
+        number:
+          min: 0.5
+          max: 3
+          step: 0.1
+          mode: box
+    rotate:
+      name: Drehen
+      default: 0
+      selector:
+        select:
+          options:
+          - '0'
+          - '90'
+          - '180'
+          - '270'
